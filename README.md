@@ -4,11 +4,13 @@ A React Native app that records your location over time and lets you review each
 
 ## Features
 
-- **Start / stop tracking** from the home screen, with a live count of saved points.
+- **Hands-free auto-tracking** — recording starts automatically when the app opens; no START button required.
 - **Live map** of the current trail using Leaflet + OpenStreetMap inside a `WebView`.
-- **Session history** — every start/stop creates a session showing its start time, end time, and point count.
+- **Auto-split trips** — a drive becomes its own session and is closed automatically after the vehicle has been stationary for ~3 minutes, so History shows one row per leg.
+- **Session history** — every trip shows its start time, end time, and point count.
 - **Session detail** — view a completed or in-progress track as a polyline with start and end markers.
-- **Background capture** via `react-native-background-fetch` (periodic) plus a foreground `watchPosition` subscription.
+- **Foreground service** via `react-native-background-actions` keeps GPS recording while the screen is off / app is in the background, with a persistent notification.
+- **Location checks** — if location permission or GPS is disabled the app warns you and resumes recording automatically once it is available again.
 - **Local-only storage** with `@op-engineering/op-sqlite`.
 - **Clear data** for locations only, or all sessions and locations.
 
@@ -20,7 +22,7 @@ A React Native app that records your location over time and lets you review each
 | Language | TypeScript |
 | Storage | `@op-engineering/op-sqlite` |
 | Location | `react-native-geolocation-service` |
-| Background tasks | `react-native-background-fetch` |
+| Background tasks | `react-native-background-actions` (foreground service) |
 | Maps | `react-native-webview` + Leaflet 1.9 + OpenStreetMap tiles |
 
 ## Requirements
@@ -63,33 +65,45 @@ npm run ios
 
 ## Permissions
 
-On first tracking start the app requests location permission. Background recording also needs "Allow all the time" (Android) or "Always" (iOS) location access. On Android, if the user grants only foreground access, the app still records while open but not reliably in the background.
+On first launch the app requests location permission. The tracking service runs as an Android
+**foreground service** with a persistent "Location Tracker — Recording your trips" notification;
+this is what allows GPS to keep running with the screen off. On Android 13+ the app also needs
+notification permission to show that notification.
 
 The app does not require an API key: maps are rendered from OpenStreetMap tiles through Leaflet. The unused `GOOGLE_MAPS_API_KEY` placeholder in `android/gradle.properties` is left over from the template and can be ignored.
 
 ## How tracking works
 
-- `startTracking()` creates a new session row, then subscribes to `watchPosition`
-  (`distanceFilter: 20 m`, `interval: 30 s`, high accuracy).
-- Each position is written to the `locations` table with the active `session_id`.
-- `react-native-background-fetch` is configured with a **15-minute minimum interval**
-  and `startOnBoot`/`stopOnTerminate` persistence. The OS decides exactly when it runs.
-- `stopTracking()` clears the watch and stamps `end_time` / `point_count` on the session.
-- The home map refreshes every 5 seconds while tracking is active.
+- Tracking starts automatically when `LocationProvider` mounts; there is no manual START step.
+- `locationService` starts a `react-native-background-actions` foreground service
+  (`foregroundServiceType: location`) to keep the process and GPS alive in the background.
+- It subscribes to `watchPosition` (`distanceFilter: 20 m`, `interval: 30 s`, high accuracy).
+- Every position is passed to the trip manager, which writes it to the `locations` table
+  with the active `session_id`.
+- **Auto-split trips:** a session is created once the vehicle has moved ~50 m (or reports a
+  moving speed). It is closed after ~3 minutes without movement, so each leg gets its own
+  History row. Moving again starts a new session, and buffered points are included.
+- Every 15 s (and when the app returns to the foreground) the service checks permission and
+  probes GPS. If GPS is off or permission is missing it warns (in-app banner + alert,
+  notification in the background) and automatically resumes once location is available.
+- Pausing from the home screen ends the current trip and stops the notification; resuming
+  re-enables auto-tracking.
+- The home map refreshes every 5 seconds while tracking is active and shows the current trip.
 
 ## Project structure
 
 ```
 App.tsx                      Screen switching (home / history / detail)
-index.js                     App registration + headless background-fetch task
+index.js                     App registration
 src/
   components/MapComponent.tsx     Live trail map (Leaflet in a WebView)
-  context/LocationContext.tsx     Tracking state + cached locations
+  context/LocationContext.tsx     Auto-start tracking, status, cached locations
   database/locationDB.ts          SQLite schema and queries
-  screens/HomeScreen.tsx          Start/stop, clear, open history
+  screens/HomeScreen.tsx          Status, pause/resume, clear, open history
   screens/HistoryScreen.tsx       List of tracking sessions
   screens/SessionDetailScreen.tsx Per-session track on a map
-  services/locationService.ts     Permissions, watchPosition, background fetch
+  services/locationService.ts     Permissions, GPS checks, watch, foreground service
+  services/tripManager.ts         Movement detection + auto-split sessions
 android/                     Native Android project
 ios/                         Native iOS project
 scripts/generate_icons.py    Generates launcher icons from the brand palette
@@ -153,10 +167,14 @@ docker compose run --rm android-builder
 
 ## Known limitations
 
-- The headless background task currently only acknowledges the task; positions captured
-  while the app process is dead are not saved. Background points are only persisted when
-  the foreground service/watch is alive.
-- Background fetch timing is controlled by the OS (minimum ~15 minutes on Android), so
-  intervals are approximate.
+- Trip splitting is heuristic: a trip closes after ~3 minutes without significant movement.
+  Short stops stay in the same trip; long stops (e.g. a delivery/meal break) split it.
+- GPS accuracy varies indoors; movement thresholds (~50 m to start, ~30 m to continue) use
+  the reported coordinates and can be noisy in dense urban areas.
+- The foreground service keeps recording with the screen off, but aggressive OEM battery
+  managers (Samsung "Put unused apps to sleep", etc.) can still stop it — exclude the app
+  from battery optimisation for best results.
+- If Android kills the whole app process, recording stops until the app is reopened; the
+  foreground service only registers its headless restart task while the process is alive.
 - Maps require network access to fetch OpenStreetMap tiles.
 - Release builds are debug-signed and ProGuard is disabled.

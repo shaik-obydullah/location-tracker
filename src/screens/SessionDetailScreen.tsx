@@ -69,8 +69,6 @@ export default function SessionDetailScreen({ sessionId, onBack }: SessionDetail
     );
   }, [locations, ready]);
 
-  const coords = locations.map((loc) => [loc.latitude, loc.longitude]);
-
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" />

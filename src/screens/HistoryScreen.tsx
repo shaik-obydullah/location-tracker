@@ -9,6 +9,7 @@ import {
   StatusBar,
 } from 'react-native';
 import { SessionRecord, getSessions, clearAllData } from '../database/locationDB';
+import { resetTripManager } from '../services/tripManager';
 
 interface HistoryScreenProps {
   onBack: () => void;
@@ -48,6 +49,7 @@ export default function HistoryScreen({ onBack, onSelectSession }: HistoryScreen
         style: 'destructive',
         onPress: async () => {
           await clearAllData();
+          resetTripManager();
           load();
         },
       },

@@ -90,6 +90,22 @@ export async function clearAllData(): Promise<void> {
   await database.execute('DELETE FROM sessions');
 }
 
+export async function getOpenSession(): Promise<SessionRecord | null> {
+  const database = await getDatabase();
+  const result = await database.execute(
+    'SELECT * FROM sessions WHERE end_time IS NULL ORDER BY id DESC LIMIT 1',
+  );
+  if (result.rows.length === 0) return null;
+  return result.rows[0] as unknown as SessionRecord;
+}
+
+export async function getLocationCount(): Promise<number> {
+  const database = await getDatabase();
+  const result = await database.execute('SELECT COUNT(*) as count FROM locations');
+  const row = result.rows[0] as unknown as { count: number } | undefined;
+  return row?.count ?? 0;
+}
+
 export async function getLastLocation(): Promise<LocationRecord | null> {
   const database = await getDatabase();
   const result = await database.execute(

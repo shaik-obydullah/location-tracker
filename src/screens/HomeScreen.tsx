@@ -1,13 +1,8 @@
 import React, { useEffect } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Alert, StatusBar } from 'react-native';
 import { useLocation } from '../context/LocationContext';
-import {
-  configureBackgroundGeolocation,
-  startTracking,
-  stopTracking,
-  destroyTracking,
-} from '../services/locationService';
 import { clearAllData } from '../database/locationDB';
+import { resetTripManager } from '../services/tripManager';
 import MapComponent from '../components/MapComponent';
 
 interface HomeScreenProps {
@@ -17,17 +12,13 @@ interface HomeScreenProps {
 export default function HomeScreen({ onShowHistory }: HomeScreenProps) {
   const {
     isTrackingActive,
-    setIsTrackingActive,
+    trackerStatus,
     locationCount,
     refreshLocations,
+    pauseTracking,
+    resumeTracking,
+    openLocationSettings,
   } = useLocation();
-
-  useEffect(() => {
-    configureBackgroundGeolocation();
-    return () => {
-      destroyTracking();
-    };
-  }, []);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -41,15 +32,12 @@ export default function HomeScreen({ onShowHistory }: HomeScreenProps) {
   const handleToggleTracking = async () => {
     try {
       if (isTrackingActive) {
-        await stopTracking();
-        setIsTrackingActive(false);
+        await pauseTracking();
       } else {
-        await startTracking();
-        setIsTrackingActive(true);
-        await refreshLocations();
+        await resumeTracking();
       }
-    } catch (error) {
-      Alert.alert('Error', 'Failed to toggle tracking');
+    } catch {
+      Alert.alert('Error', 'Failed to change tracking state');
     }
   };
 
@@ -61,11 +49,22 @@ export default function HomeScreen({ onShowHistory }: HomeScreenProps) {
         style: 'destructive',
         onPress: async () => {
           await clearAllData();
+          resetTripManager();
           await refreshLocations();
         },
       },
     ]);
   };
+
+  const issue = trackerStatus.issue;
+  const statusText =
+    issue === 'location'
+      ? 'Location is OFF — turn it on to keep recording'
+      : issue === 'permission'
+      ? 'Location permission needed'
+      : isTrackingActive
+      ? 'Auto-recording is on'
+      : 'Tracking paused';
 
   return (
     <View style={styles.container}>
@@ -76,12 +75,33 @@ export default function HomeScreen({ onShowHistory }: HomeScreenProps) {
           <Text style={styles.title}>Location Tracker</Text>
           <Text style={styles.subtitle}>{locationCount} locations saved</Text>
         </View>
+
+        <View
+          style={[
+            styles.statusBar,
+            issue !== null
+              ? styles.statusWarn
+              : isTrackingActive
+              ? styles.statusOk
+              : styles.statusPaused,
+          ]}>
+          <Text style={styles.statusText}>
+            {isTrackingActive && issue === null ? '● ' : ''}
+            {statusText}
+          </Text>
+          {issue !== null && (
+            <TouchableOpacity onPress={openLocationSettings}>
+              <Text style={styles.statusAction}>Open Settings</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
         <View style={styles.buttons}>
           <TouchableOpacity
             style={[styles.button, isTrackingActive ? styles.stopButton : styles.startButton]}
             onPress={handleToggleTracking}>
             <Text style={styles.buttonText}>
-              {isTrackingActive ? 'STOP TRACKING' : 'START TRACKING'}
+              {isTrackingActive ? 'PAUSE RECORDING' : 'RESUME RECORDING'}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.clearButton} onPress={handleClearData}>
@@ -113,7 +133,7 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 20,
   },
   header: {
-    marginBottom: 18,
+    marginBottom: 14,
   },
   title: {
     fontSize: 24,
@@ -124,6 +144,35 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#aaa',
     marginTop: 6,
+  },
+  statusBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 14,
+  },
+  statusOk: {
+    backgroundColor: 'rgba(0,184,148,0.18)',
+  },
+  statusPaused: {
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  statusWarn: {
+    backgroundColor: 'rgba(231,76,60,0.22)',
+  },
+  statusText: {
+    color: '#fff',
+    fontSize: 13,
+    flexShrink: 1,
+  },
+  statusAction: {
+    color: '#74b9ff',
+    fontSize: 13,
+    fontWeight: 'bold',
+    marginLeft: 10,
   },
   buttons: {
     flexDirection: 'row',
